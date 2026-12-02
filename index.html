@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Лабиринт — Teachable Machine</title>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.7.4/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/pose@0.8/dist/teachablemachine-pose.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{
+    background:#000;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;min-height:100vh;
+    font-family:'Press Start 2P','Courier New',monospace;
+    color:#fff;image-rendering:pixelated;overflow:hidden;
+  }
+  h1{font-size:.85rem;color:#44ffaa;text-shadow:0 0 14px #44ffaa;margin-bottom:8px;letter-spacing:.15em;}
+
+  /* ── LOADING ── */
+  #loading{
+    font-size:.5rem;color:#44ffaa88;text-align:center;line-height:2.5;
+  }
+  #loadDots{color:#44ffaa;}
+
+  /* ── MAPPING (только первый раз) ── */
+  #mapping{
+    display:none;flex-direction:column;align-items:center;gap:14px;
+    background:#0a0a1a;border:2px solid #44ffaa44;padding:26px 34px;text-align:center;
+    min-width:380px;
+  }
+  #mapping h2{font-size:.6rem;color:#44ffaa;letter-spacing:.1em;}
+  #mapping .note{font-size:.36rem;color:#666;line-height:2;}
+  .map-row{
+    display:grid;grid-template-columns:1fr auto 1fr;
+    align-items:center;gap:12px;width:100%;
+    border-bottom:1px solid #44ffaa11;padding:7px 0;
+  }
+  .map-label{font-size:.4rem;color:#44ffaa;text-align:left;}
+  .map-arrow{font-size:1rem;color:#444;text-align:center;}
+  .map-sel{
+    font-family:'Press Start 2P',monospace;font-size:.36rem;
+    background:#000;border:1px solid #44ffaa44;color:#44ffaa;
+    padding:6px 8px;cursor:pointer;outline:none;width:100%;
+  }
+  .map-sel:focus{border-color:#44ffaa;}
+  .conf-row{display:flex;align-items:center;gap:10px;font-size:.36rem;color:#555;}
+  #confVal{color:#44ffaa;min-width:32px;}
+  input[type=range]{accent-color:#44ffaa;}
+  .btn{
+    font-family:'Press Start 2P',monospace;background:transparent;
+    border:2px solid #44ffaa;color:#44ffaa;font-size:.52rem;
+    padding:10px 24px;cursor:pointer;transition:all .2s;letter-spacing:.1em;width:100%;
+  }
+  .btn:hover{background:#44ffaa;color:#000;}
+
+  /* ── GAME ── */
+  #gameArea{display:none;flex-direction:row;gap:14px;align-items:flex-start;}
+  #mazeWrap{position:relative;}
+  #mazeCanvas{display:block;}
+
+  #winOverlay{
+    display:none;position:absolute;inset:0;background:rgba(0,8,0,.92);
+    flex-direction:column;align-items:center;justify-content:center;gap:18px;
+  }
+  #winOverlay h2{font-size:1rem;color:#44ffaa;text-shadow:0 0 22px #44ffaa;letter-spacing:.2em;}
+  #winOverlay p{font-size:.45rem;color:#aaa;}
+  #winOverlay .btn{width:auto;padding:10px 24px;}
+
+  /* ── SIDE ── */
+  #side{display:flex;flex-direction:column;gap:10px;width:190px;}
+  .panel{background:#08080f;border:1px solid #44ffaa22;padding:8px;}
+  .panel-title{font-size:.33rem;color:#44ffaa55;margin-bottom:6px;letter-spacing:.1em;}
+
+  #camBox{width:190px;height:145px;overflow:hidden;background:#050510;
+    border:1px solid #44ffaa22;display:flex;align-items:center;justify-content:center;}
+  #camBox canvas{width:190px!important;height:145px!important;}
+
+  .pred-row{display:flex;justify-content:space-between;margin:2px 0;font-size:.33rem;color:#333;}
+  .pred-row.top{color:#fff;}
+  .bar-bg{width:100%;height:3px;background:#0d0d1a;margin-bottom:3px;}
+  .bar-fill{height:3px;background:#44ffaa;transition:width .1s;}
+
+  #dirBox{text-align:center;padding:10px;}
+  #dirArrow{font-size:1.8rem;display:block;margin-top:4px;text-shadow:0 0 10px #44ffaa;}
+
+  .stat-row{display:flex;justify-content:space-between;font-size:.35rem;margin:3px 0;}
+  .stat-val{color:#44ffaa;}
+
+  #resetBtn{
+    font-family:'Press Start 2P',monospace;background:transparent;
+    border:1px solid #44ffaa22;color:#44ffaa33;font-size:.3rem;
+    padding:5px;cursor:pointer;width:100%;letter-spacing:.1em;transition:all .2s;
+  }
+  #resetBtn:hover{border-color:#ff4444;color:#ff4444;}
+  #newBtn{
+    font-family:'Press Start 2P',monospace;background:transparent;
+    border:1px solid #44ffaa66;color:#44ffaa88;font-size:.38rem;
+    padding:7px;cursor:pointer;width:100%;letter-spacing:.1em;transition:all .2s;
+  }
+  #newBtn:hover{background:#44ffaa22;color:#44ffaa;}
+  #keyHint{font-size:.28rem;color:#222;text-align:center;line-height:1.8;}
+  #dbg{font-size:.3rem;color:#44ffaa44;text-align:center;margin-top:4px;min-height:12px;}
+</style>
+</head>
+<body>
+<h1>★ LABIRINT ★</h1>
+
+<div id="loading">
+  Zagruzka modeli<span id="loadDots">...</span><br>
+  <span style="font-size:.36rem;color:#333">Podozhdite</span>
+</div>
+
+<!-- МАППИНГ (только первый раз) -->
+<div id="mapping">
+  <h2>NAZNACH KLASSY → NAPRAVLENIYA</h2>
+  <div class="note">Eto nado sdelat tolko odin raz</div>
+  <div id="mapRows"></div>
+  <div class="conf-row">
+    <span>Porog uveren.:</span>
+    <input type="range" id="confSlider" min="30" max="95" value="60" style="width:90px">
+    <span id="confVal">60%</span>
+  </div>
+  <button class="btn" id="btnSave">SOHRANIT I IGRAT</button>
+</div>
+
+<!-- ИГРА -->
+<div id="gameArea">
+  <div id="mazeWrap">
+    <canvas id="mazeCanvas"></canvas>
+    <div id="winOverlay">
+      <h2>VYHOD NAYDEN!</h2>
+      <p id="winStats"></p>
+      <button class="btn" id="winNewBtn">NOVIY LABIRINT</button>
+    </div>
+  </div>
+  <div id="side">
+    <div id="camBox"></div>
+    <div class="panel">
+      <div class="panel-title">RASPOZNAVANIYE</div>
+      <div id="predList"></div>
+    </div>
+    <div class="panel" id="dirBox">
+      <div class="panel-title">NAPRAVLENIYE</div>
+      <span id="dirArrow">--</span>
+    </div>
+    <div class="panel">
+      <div class="panel-title">STATISTIKA</div>
+      <div class="stat-row"><span>SHAGI</span><span class="stat-val" id="stSteps">0</span></div>
+      <div class="stat-row"><span>VREMYA</span><span class="stat-val" id="stTime">0s</span></div>
+    </div>
+    <button id="newBtn">NOVIY LABIRINT</button>
+    <button id="resetBtn">⚙ PEREnastroit KLASSY</button>
+    <div id="keyHint">strelki — zapasnoe upravleniye</div>
+    <div id="dbg"></div>
+  </div>
+</div>
+
+<script>
+// ════════════════ CONFIG ════════════════
+const COLS=19, ROWS=13, CELL=34;
+const CW=COLS*CELL, CH=ROWS*CELL;
+const MOVE_DELAY=180;
+const STORAGE_KEY='maze_tm_config_v2';
+const DIR_ICONS={UP:'↑',DOWN:'↓',LEFT:'←',RIGHT:'→',STOP:'■','(ignore)':'✕','--':'--'};
+const DIR_OPTS=['UP','DOWN','LEFT','RIGHT','STOP','(ignore)'];
+
+// ════════════════ STATE ════════════════
+let grid=[], player={c:1,r:1}, goal={c:COLS-2,r:ROWS-2};
+let steps=0, startMs=0, gameActive=false;
+let trail=[], animId=null, lastMoveMs=0, currentDir='--';
+let tmModel=null, webcam=null;
+let classMap={};
+let confThreshold=0.60;
+let timerHandle=null;
+
+// ════════════════ DOM ════════════════
+const loadingEl  = document.getElementById('loading');
+const mappingEl  = document.getElementById('mapping');
+const gameArea   = document.getElementById('gameArea');
+const mazeCanvas = document.getElementById('mazeCanvas');
+const ctx        = mazeCanvas.getContext('2d');
+const winOverlay = document.getElementById('winOverlay');
+const winStats   = document.getElementById('winStats');
+const predList   = document.getElementById('predList');
+const dirArrow   = document.getElementById('dirArrow');
+const stSteps    = document.getElementById('stSteps');
+const stTime     = document.getElementById('stTime');
+const camBox     = document.getElementById('camBox');
+const mapRows    = document.getElementById('mapRows');
+const confSlider = document.getElementById('confSlider');
+const confValEl  = document.getElementById('confVal');
+const dbgEl      = document.getElementById('dbg');
+
+mazeCanvas.width=CW; mazeCanvas.height=CH;
+
+// ════════════════ MAZE ════════════════
+function buildMaze(){
+  grid=[];
+  for(let r=0;r<ROWS;r++){grid[r]=[];for(let c=0;c<COLS;c++)grid[r][c]={N:true,S:true,E:true,W:true,vis:false};}
+  (function carve(r,c){
+    grid[r][c].vis=true;
+    [{dr:-1,dc:0,a:'N',b:'S'},{dr:1,dc:0,a:'S',b:'N'},{dr:0,dc:1,a:'E',b:'W'},{dr:0,dc:-1,a:'W',b:'E'}]
+      .sort(()=>Math.random()-.5).forEach(d=>{
+        const nr=r+d.dr,nc=c+d.dc;
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS||grid[nr][nc].vis)return;
+        grid[r][c][d.a]=false; grid[nr][nc][d.b]=false; carve(nr,nc);
+      });
+  })(0,0);
+}
+
+// ════════════════ RENDER ════════════════
+function drawFrame(){
+  ctx.fillStyle='#05050e'; ctx.fillRect(0,0,CW,CH);
+  ctx.fillStyle='#09091a';
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)ctx.fillRect(c*CELL+1,r*CELL+1,CELL-2,CELL-2);
+  for(const t of trail){ctx.fillStyle='#44ffaa15';ctx.fillRect(t.c*CELL+5,t.r*CELL+5,CELL-10,CELL-10);}
+  const gx=goal.c*CELL+CELL/2,gy=goal.r*CELL+CELL/2,p=0.6+0.4*Math.sin(Date.now()/380);
+  ctx.save();ctx.shadowBlur=22*p;ctx.shadowColor='#ffaa44';ctx.fillStyle='#ffaa44';
+  ctx.beginPath();ctx.arc(gx,gy,9*p,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#000';ctx.font='bold 11px monospace';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText('E',gx,gy);ctx.restore();
+  ctx.strokeStyle='#1a4a7a';ctx.lineWidth=3;
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const x=c*CELL,y=r*CELL,cell=grid[r][c];ctx.beginPath();
+    if(cell.N){ctx.moveTo(x,y);ctx.lineTo(x+CELL,y);}
+    if(cell.S){ctx.moveTo(x,y+CELL);ctx.lineTo(x+CELL,y+CELL);}
+    if(cell.W){ctx.moveTo(x,y);ctx.lineTo(x,y+CELL);}
+    if(cell.E){ctx.moveTo(x+CELL,y);ctx.lineTo(x+CELL,y+CELL);}
+    ctx.stroke();
+  }
+  const px=player.c*CELL+CELL/2|0,py=player.r*CELL+CELL/2|0;
+  ctx.save();ctx.shadowBlur=16;ctx.shadowColor='#44ffaa';ctx.fillStyle='#44ffaa';
+  ctx.fillRect(px-9,py-5,18,10);ctx.fillRect(px+9,py-3,5,6);
+  ctx.fillRect(px-13,py-8,5,5);ctx.fillRect(px-13,py+3,5,5);
+  ctx.fillStyle='#ffffff44';ctx.fillRect(px-3,py-3,8,6);ctx.restore();
+  ctx.fillStyle='rgba(0,0,0,0.05)';
+  for(let y=0;y<CH;y+=2)ctx.fillRect(0,y,CW,1);
+}
+
+// ════════════════ MOVEMENT ════════════════
+function tryMove(dir){
+  const cell=grid[player.r][player.c];
+  let nr=player.r,nc=player.c;
+  if(dir==='UP'   &&!cell.N)nr--;
+  if(dir==='DOWN' &&!cell.S)nr++;
+  if(dir==='LEFT' &&!cell.W)nc--;
+  if(dir==='RIGHT'&&!cell.E)nc++;
+  if(nr===player.r&&nc===player.c)return;
+  trail.push({c:player.c,r:player.r});if(trail.length>60)trail.shift();
+  player.r=nr;player.c=nc;steps++;stSteps.textContent=steps;
+  if(player.c===goal.c&&player.r===goal.r)win();
+}
+
+// ════════════════ KEYBOARD ════════════════
+const keys={};
+document.addEventListener('keydown',e=>{keys[e.code]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();});
+document.addEventListener('keyup',e=>{keys[e.code]=false;});
+function keyDir(){
+  if(keys.ArrowUp)   return'UP';
+  if(keys.ArrowDown) return'DOWN';
+  if(keys.ArrowLeft) return'LEFT';
+  if(keys.ArrowRight)return'RIGHT';
+  return null;
+}
+
+// ════════════════ PREDICTION UI ════════════════
+function renderPreds(preds){
+  const top=preds.reduce((a,b)=>a.probability>b.probability?a:b);
+  predList.innerHTML=preds.map(p=>{
+    const pct=Math.round(p.probability*100);
+    const dir=classMap[p.className]||'--';
+    return`<div class="pred-row${p.className===top.className?' top':''}">
+      <span>${p.className}</span><span>${DIR_ICONS[dir]||''} ${pct}%</span>
+    </div><div class="bar-bg"><div class="bar-fill" style="width:${pct}%"></div></div>`;
+  }).join('');
+}
+
+// ════════════════ TM INFERENCE (отдельный цикл) ════════════════
+let tmInterval=null;
+
+async function runTM(){
+  if(!gameActive||!tmModel||!webcam)return;
+  try{
+    await webcam.update();
+    const {posenetOutput}=await tmModel.estimatePose(webcam.canvas);
+    if(!posenetOutput)return;
+    const preds=await tmModel.predict(posenetOutput);
+    renderPreds(preds);
+    const top=preds.reduce((a,b)=>a.probability>b.probability?a:b);
+    const mapped=classMap[top.className];
+    const confident=top.probability>=confThreshold&&mapped&&mapped!=='(ignore)';
+    tmDir=confident?mapped:'STOP';
+    dbgEl.textContent=top.className+' '+(top.probability*100|0)+'%';
+  }catch(e){
+    dbgEl.textContent='TM err: '+e.message;
+  }
+}
+
+// ════════════════ RENDER LOOP (синхронный rAF) ════════════════
+let tmDir='STOP';
+
+function loop(ts){
+  if(!gameActive)return;
+
+  // клавиатура всегда имеет приоритет
+  const kd=keyDir();
+  const dir=kd||tmDir;
+
+  if(dir&&dir!=='STOP'&&dir!=='--'){
+    if(ts-lastMoveMs>=MOVE_DELAY){
+      tryMove(dir);
+      lastMoveMs=ts;
+    }
+  }
+
+  dirArrow.textContent=DIR_ICONS[dir]||dir;
+  drawFrame();
+  animId=requestAnimationFrame(loop);
+}
+
+// ════════════════ WIN / NEW GAME ════════════════
+function win(){
+  gameActive=false;
+  cancelAnimationFrame(animId);
+  clearInterval(timerHandle);
+  clearInterval(tmInterval);
+  winStats.textContent=`Shagi: ${steps}   Vremya: ${Math.round((Date.now()-startMs)/1000)}s`;
+  winOverlay.style.display='flex';
+}
+function newGame(){
+  winOverlay.style.display='none';
+  cancelAnimationFrame(animId);
+  clearInterval(timerHandle);
+  clearInterval(tmInterval);
+  buildMaze();player={c:1,r:1};goal={c:COLS-2,r:ROWS-2};
+  trail=[];steps=0;tmDir='STOP';
+  stSteps.textContent='0';stTime.textContent='0s';dirArrow.textContent='--';
+  startMs=Date.now();
+  timerHandle=setInterval(()=>{if(gameActive)stTime.textContent=Math.round((Date.now()-startMs)/1000)+'s';},500);
+  // TM inference каждые 150мс отдельно от рендера
+  if(tmModel&&webcam) tmInterval=setInterval(runTM,150);
+  gameActive=true;
+  animId=requestAnimationFrame(loop);
+}
+
+// ════════════════ MAPPING SCREEN ════════════════
+function autoGuess(name){
+  const n=name.toUpperCase();
+  if(/UP|ВВЕРХ|NORTH|ВПЕРЕД|FORE/.test(n))  return'UP';
+  if(/DOWN|ВНИЗ|SOUTH|НАЗАД|BACK/.test(n))  return'DOWN';
+  if(/LEFT|ВЛЕВО|WEST/.test(n))              return'LEFT';
+  if(/RIGHT|ВПРАВО|EAST/.test(n))           return'RIGHT';
+  if(/STOP|СТОП|НЕЙТР|IDLE|NONE/.test(n))   return'STOP';
+  return'(ignore)';
+}
+
+function showMappingScreen(labels){
+  loadingEl.style.display='none';
+  mapRows.innerHTML=labels.map(lbl=>{
+    const guess=autoGuess(lbl);
+    const opts=DIR_OPTS.map(d=>`<option value="${d}"${d===guess?' selected':''}>${DIR_ICONS[d]||d} ${d}</option>`).join('');
+    return`<div class="map-row">
+      <span class="map-label">${lbl}</span>
+      <span class="map-arrow" id="arr_${lbl.replace(/\s/g,'_')}">${DIR_ICONS[guess]||'?'}</span>
+      <select class="map-sel" data-lbl="${lbl}" onchange="
+        document.getElementById('arr_'+this.dataset.lbl.replace(/\\s/g,'_')).textContent=
+          (${JSON.stringify(DIR_ICONS)})[this.value]||'?'
+      ">${opts}</select>
+    </div>`;
+  }).join('');
+  mappingEl.style.display='flex';
+}
+
+function collectAndSave(){
+  classMap={};
+  let conf=parseInt(confSlider.value)/100;
+  document.querySelectorAll('.map-sel').forEach(sel=>{classMap[sel.dataset.lbl]=sel.value;});
+  localStorage.setItem(STORAGE_KEY,JSON.stringify({classMap,conf}));
+  confThreshold=conf;
+}
+
+confSlider.addEventListener('input',()=>confValEl.textContent=confSlider.value+'%');
+
+document.getElementById('btnSave').addEventListener('click',()=>{
+  collectAndSave();
+  mappingEl.style.display='none';
+  startGame();
+});
+
+// ════════════════ START FLOW ════════════════
+function startGame(){
+  gameArea.style.display='flex';
+  camBox.appendChild(webcam.canvas);
+  webcam.canvas.style.width='190px';
+  webcam.canvas.style.height='145px';
+  newGame();
+}
+
+async function init(){
+  // animate loading dots
+  let dots=0;
+  const dotTimer=setInterval(()=>{
+    document.getElementById('loadDots').textContent='.'.repeat(dots%4||1);dots++;
+  },400);
+
+  try{
+    tmModel=await tmPose.load('./model/model.json','./model/metadata.json');
+    webcam=new tmPose.Webcam(190,145,true);
+    await webcam.setup();
+    await webcam.play();
+    clearInterval(dotTimer);
+
+    // проверяем сохранённый маппинг
+    const saved=localStorage.getItem(STORAGE_KEY);
+    if(saved){
+      const cfg=JSON.parse(saved);
+      classMap=cfg.classMap;
+      confThreshold=cfg.conf||0.60;
+      loadingEl.style.display='none';
+      startGame();
+    }else{
+      // первый раз — показываем маппинг
+      showMappingScreen(tmModel.getClassLabels());
+    }
+  }catch(e){
+    clearInterval(dotTimer);
+    console.error(e);
+    loadingEl.innerHTML=`<span style="color:#ff4444">Oshibka zagruzki!<br><br></span>
+      <span style="font-size:.35rem;color:#555;line-height:2">
+      Ubedites chto zapustili cherez<br>
+      <b style="color:#44ffaa88">server.bat</b><br>
+      a ne dvojnym klikom na HTML
+      </span>`;
+  }
+}
+
+// ════════════════ КНОПКИ ════════════════
+document.getElementById('winNewBtn').addEventListener('click',newGame);
+document.getElementById('newBtn').addEventListener('click',newGame);
+document.getElementById('resetBtn').addEventListener('click',()=>{
+  localStorage.removeItem(STORAGE_KEY);
+  location.reload();
+});
+
+init();
+</script>
+</body>
+</html>
